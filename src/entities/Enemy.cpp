@@ -11,13 +11,6 @@ Enemy::Enemy(EnemyType type, sf::Vector2f position)
 
 	enemy.setPosition(position);
 	enemySprite.setPosition(position);
-
-	// Randomize the preferred avoidance direction.
-	static std::mt19937 rng{ std::random_device{}() };
-
-	std::uniform_int_distribution<int> distribution(0, 1);
-
-	avoidanceDirection = distribution(rng) == 0 ? -1 : 1;
 }
 
 
@@ -534,34 +527,4 @@ void Enemy::attack(Player& player) {
 		// Start the one-second cooldown after a successful attack.
 		attackCooldown.restart();
 	}
-}
-
-
-int Enemy::getAvoidanceDirection() const {
-	return avoidanceDirection;
-}
-
-
-void Enemy::reverseAvoidanceDirection() {
-	avoidanceDirection *= -1;
-}
-
-
-bool Enemy::isAvoidingObstacle() const {
-	return avoidingObstacle;
-}
-
-
-void Enemy::setAvoidingObstacle(bool value) {
-	avoidingObstacle = value;
-}
-
-
-void Enemy::setAvoidanceTarget(sf::Vector2f position) {
-	avoidanceTarget = position;
-}
-
-
-sf::Vector2f Enemy::getAvoidanceTarget() const {
-	return avoidanceTarget;
 }

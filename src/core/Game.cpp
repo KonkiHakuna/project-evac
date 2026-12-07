@@ -600,13 +600,8 @@ void Game::run() {
 							};
 
 
-						// Stop and attack when the player is within range.
-						if (enemy->isInAttackRange(player)) {
-
-							enemy->setAvoidingObstacle(false);
-						}
-
-						else {
+						// Move only when the player is outside attack range.
+						if (!enemy->isInAttackRange(player)) {
 
 							sf::FloatRect bounds = enemy->getGlobalBounds();
 							sf::FloatRect playerBounds = player.getGlobalBounds();
@@ -826,8 +821,6 @@ void Game::run() {
 
 							// Try to reach one of the available positions.
 							auto tryMoveToPositions = [&]() -> bool {
-
-								enemy->setAvoidingObstacle(false);
 
 								if (attackPositions.empty()) {
 									return false;
