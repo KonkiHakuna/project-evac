@@ -112,4 +112,7 @@ private:
 
 	// Temporary destination used to move around an obstacle.
 	sf::Vector2f avoidanceTarget{ 0.f, 0.f };
+
+	sf::Clock facingClock;
+	bool changingFacing = false;
 };

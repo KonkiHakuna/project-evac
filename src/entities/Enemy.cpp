@@ -1,6 +1,8 @@
-#include  "Enemy.h"
+#include "Enemy.h"
 #include "Player.h"
 #include <random>
+#include <cmath>
+#include <stdexcept>
 
 Enemy::Enemy(EnemyType type, sf::Vector2f position)
 	: type(type), enemySprite(enemyIdleTexture) {
@@ -107,13 +109,30 @@ void Enemy::updateMovementAnimation(sf::Vector2f oldPosition) {
 		currentPosition.y != oldPosition.y
 		);
 
-	// Update the facing direction based on actual movement.
-	if (currentPosition.x > oldPosition.x) {
-		FacingRight = true;
+	// Prevent rapid sprite flipping during small direction changes.
+	float movementX = currentPosition.x - oldPosition.x;
+
+	bool newFacing = movementX > 0.f;
+
+	const float directionThreshold = 0.1f;
+	const float directionChangeTime = 0.08f;
+
+	if (std::abs(movementX) < directionThreshold ||
+		newFacing == FacingRight) {
+
+		changingFacing = false;
 	}
 
-	else if (currentPosition.x < oldPosition.x) {
-		FacingRight = false;
+	else if (!changingFacing) {
+
+		changingFacing = true;
+		facingClock.restart();
+	}
+
+	else if (facingClock.getElapsedTime().asSeconds() >= directionChangeTime) {
+
+		FacingRight = newFacing;
+		changingFacing = false;
 	}
 
 	enemySprite.setPosition(currentPosition);
@@ -300,91 +319,147 @@ std::vector<std::unique_ptr<Enemy>> Enemy::createEnemies(int level) {
 	}
 
 
+
+	// Map indexes to enemy types.
+	const EnemyType enemyTypes[] = {
+		EnemyType::NORMAL,
+		EnemyType::QUICK,
+		EnemyType::TANK,
+		EnemyType::BOSS
+	};
+
+	static std::mt19937 rng{ std::random_device{}() };
+
+	const float spawnWidth = 2880.f;
+	const float spawnHeight = 480.f;
+	const float gap = 10.f;
+
+
 	// Create the required number of enemies for each type.
 	for (int i = 0; i < numberOfEnemies.size(); i++) {
 
 		for (int j = 0; j < numberOfEnemies[i]; j++) {
 
+			// Create the enemy before selecting its position.
+			auto newEnemy = std::make_unique<Enemy>(
+				enemyTypes[i],
+				sf::Vector2f{ 0.f, 0.f }
+			);
+
+			sf::FloatRect bounds = newEnemy->getGlobalBounds();
+
+
+			// Calculate valid spawn coordinates using the enemy's size.
+			int minX = static_cast<int>(std::ceil(
+				-bounds.position.x + gap
+			));
+
+			int maxX = static_cast<int>(std::floor(
+				spawnWidth - bounds.position.x - bounds.size.x - gap
+			));
+
+			int minY = static_cast<int>(std::ceil(
+				-bounds.position.y + gap
+			));
+
+			int maxY = static_cast<int>(std::floor(
+				spawnHeight - bounds.position.y - bounds.size.y - gap
+			));
+
+			std::uniform_int_distribution<int> randomX(minX, maxX);
+			std::uniform_int_distribution<int> randomY(minY, maxY);
+
+
+			// Check whether the selected spawn position is free.
+			auto isFreePosition = [&](sf::Vector2f position) {
+
+				sf::FloatRect spawnBounds = bounds;
+
+				spawnBounds.position += position;
+
+				// Keep a small gap between enemies.
+				spawnBounds.position -= sf::Vector2f{ gap, gap };
+				spawnBounds.size += sf::Vector2f{ 2.f * gap, 2.f * gap };
+
+				for (const auto& enemy : enemies) {
+
+					if (spawnBounds.findIntersection(
+						enemy->getGlobalBounds()
+					)) {
+
+						return false;
+					}
+				}
+
+				return true;
+				};
+
+
 			sf::Vector2f position;
+			bool foundPosition = false;
 
 
-			switch (i) {
-
-			case 0:
-
-				position = {
-					static_cast<float>(rand() % (2880 - 30) + 15),
-					static_cast<float>(rand() % 480 + 30)
-				};
-
-				// make_unique creates the Enemy and transfers ownership
-				// to the unique_ptr stored inside the vector.
-				enemies.push_back(
-					std::make_unique<Enemy>(
-						EnemyType::NORMAL,
-						position
-					)
-				);
-
-				break;
-
-
-			case 1:
+			// Keep a fixed spawn position for the boss.
+			if (enemyTypes[i] == EnemyType::BOSS) {
 
 				position = {
-					static_cast<float>(rand() % 2880 - 20) + 10,
-					static_cast<float>(rand() % 480 + 20)
+					1440.f,
+					static_cast<float>(minY)
 				};
 
-				enemies.push_back(
-					std::make_unique<Enemy>(
-						EnemyType::QUICK,
-						position
-					)
-				);
-
-				break;
-
-
-			case 2:
-
-				position = {
-					static_cast<float>(rand() % 2880 - 50) + 25,
-					static_cast<float>(rand() % 480 + 50)
-				};
-
-				enemies.push_back(
-					std::make_unique<Enemy>(
-						EnemyType::TANK,
-						position
-					)
-				);
-
-				break;
-
-
-			case 3:
-
-				// Boss uses a fixed spawn position.
-				position = {
-					static_cast<float>(1440),
-					static_cast<float>(80)
-				};
-
-				enemies.push_back(
-					std::make_unique<Enemy>(
-						EnemyType::BOSS,
-						position
-					)
-				);
-
-				break;
-
-
-			default:;
+				foundPosition = isFreePosition(position);
 			}
+
+
+			// Try random positions.
+			for (int attempt = 0; attempt < 100 && !foundPosition; attempt++) {
+
+				position = {
+					static_cast<float>(randomX(rng)),
+					static_cast<float>(randomY(rng))
+				};
+
+				if (isFreePosition(position)) {
+
+					foundPosition = true;
+				}
+			}
+
+
+			// Search systematically if random attempts failed.
+			if (!foundPosition) {
+
+				for (int y = minY; y <= maxY && !foundPosition; y += 8) {
+
+					for (int x = minX; x <= maxX && !foundPosition; x += 8) {
+
+						position = {
+							static_cast<float>(x),
+							static_cast<float>(y)
+						};
+
+						if (isFreePosition(position)) {
+
+							foundPosition = true;
+						}
+					}
+				}
+			}
+
+
+			// Never spawn an enemy inside another enemy.
+			if (!foundPosition) {
+
+				throw std::runtime_error("No free enemy spawn position");
+			}
+
+
+			newEnemy->setPosition(position);
+
+			enemies.push_back(std::move(newEnemy));
 		}
 	}
+
 
 
 	// Returning the vector transfers the collection of owned enemies
