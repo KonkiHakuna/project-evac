@@ -8,6 +8,8 @@
 #include "ui/InventoryUI.h"
 #include <algorithm>
 #include <random>
+#include <cmath>
+#include <limits>
 
 Game::Game() : window(sf::VideoMode(sf::Vector2u{2880,1920}), "Evac", sf::Style::Default, sf::State::Fullscreen){
 	
@@ -336,6 +338,9 @@ void Game::run() {
 					break;
 				}
 
+				// Save the player's position before movement to allow collision rollback.
+				sf::Vector2f oldPlayerPosition = player.getPosition();
+
 				player.movement();
 				player.movementBounds();
 
@@ -351,13 +356,55 @@ void Game::run() {
 					break;
 				}
 
-				cave.draw(window);
-				
 				// Work directly with Cave's enemy vector instead of making a copy.
 				auto& enemies = cave.getEnemies();
+
+				// Check whether the player overlaps any enemy at the current position.
+				auto playerCollides = [&]() {
+
+					for (const auto& enemy : enemies) {
+
+						if (player.getGlobalBounds().findIntersection(
+							enemy->getGlobalBounds()
+						)) {
+							return true;
+						}
+					}
+
+					return false;
+					};
+
+				sf::Vector2f newPlayerPosition = player.getPosition();
+
+				// Resolve player collision separately on each axis.
+				// Keep horizontal movement whenever it is not blocked.
+				player.setPosition({
+					newPlayerPosition.x,
+					oldPlayerPosition.y
+					});
+
+				if (playerCollides()) {
+					player.setPosition(oldPlayerPosition);
+				}
+
+				// Keep vertical movement whenever it is not blocked.
+				sf::Vector2f resolvedPosition = player.getPosition();
+
+				player.setPosition({
+					resolvedPosition.x,
+					newPlayerPosition.y
+					});
+
+				if (playerCollides()) {
+					player.setPosition(resolvedPosition);
+				}
+
+				cave.draw(window);
+
 				int numberOfEnemies = enemies.size();
 				
-				
+				// Attack positions reserved during the current frame.
+				std::vector<sf::FloatRect> reservedAttackPositions;
 
 				// =========================
 				// Enemy movement and collision handling
@@ -469,11 +516,6 @@ void Game::run() {
 						return best1 < best2;
 						});
 
-					// Stores enemies whose new positions have already
-					// been accepted during this frame.
-					std::vector<int> proccesedEnemies;
-					proccesedEnemies.reserve(numberOfEnemies);
-
 					for (int g : groupOrder)
 					{
 
@@ -495,48 +537,448 @@ void Game::run() {
 							int j = groups[g][i];
 							auto& enemy = enemies[j];
 
-							// Save the old position before trying the movement.
-							// It can be restored if the new position causes a collision.
+							// Save the enemy's position before movement.
 							sf::Vector2f oldPosition = enemy->getPosition();
 
-							enemy->movement(playerPos);
+							// Check whether the enemy overlaps the player or another enemy.
+							auto isBlocked = [&]() {
 
-							bool collided = false;
+								if (enemy->getGlobalBounds().findIntersection(
+									player.getGlobalBounds()
+								)) {
+									return true;
+								}
 
-							// Check the moved enemy against enemies
-							// already processed inside the same group.
-							for (int k = 0; k < i && !collided; ++k)
-							{
-								int j = groups[g][k];
-								if (enemy->getGlobalBounds().findIntersection(enemies[j]->getGlobalBounds()))
-								{
-									collided = true;
-									break;
+								for (int k = 0; k < numberOfEnemies; ++k) {
+
+									if (k == j) {
+										continue;
+									}
+
+									if (enemy->getGlobalBounds().findIntersection(
+										enemies[k]->getGlobalBounds()
+									)) {
+										return true;
+									}
+								}
+
+								return false;
+								};
+
+
+							// Move towards a target without overshooting it.
+							auto moveTowards = [&](sf::Vector2f target) {
+
+								sf::Vector2f direction = target - oldPosition;
+
+								float length = std::sqrt(
+									direction.x * direction.x +
+									direction.y * direction.y
+								);
+
+								if (length > 0.f) {
+
+									float step = std::min(
+										static_cast<float>(enemy->getSpeed()),
+										length
+									);
+
+									enemy->setPosition(
+										step >= length
+										? target
+										: oldPosition + direction / length * step
+									);
+								}
+
+								if (isBlocked()) {
+
+									enemy->setPosition(oldPosition);
+									return false;
+								}
+
+								return true;
+								};
+
+
+							// Stop and attack when the player is within range.
+							if (enemy->isInAttackRange(player)) {
+
+								enemy->setAvoidingObstacle(false);
+							}
+
+							else {
+
+								sf::FloatRect bounds = enemy->getGlobalBounds();
+								sf::FloatRect playerBounds = player.getGlobalBounds();
+
+								sf::Vector2f centerOffset =
+									bounds.position + bounds.size / 2.f - oldPosition;
+
+								sf::Vector2f aimCenter =
+									playerBounds.position + playerBounds.size / 2.f - centerOffset;
+
+
+								// Check whether the complete path is free of obstacles.
+								auto pathClear = [&](sf::Vector2f from, sf::Vector2f target) {
+
+									sf::Vector2f offset = bounds.position - oldPosition;
+									sf::Vector2f delta = target - from;
+
+									auto intersectsPath = [&](sf::FloatRect obstacle) {
+
+										float enter = 0.f;
+										float exit = 1.f;
+
+										auto clipAxis = [&](float p, float d, float low, float high) {
+
+											if (d == 0.f) {
+												return p > low && p < high;
+											}
+
+											float first = (low - p) / d;
+											float last = (high - p) / d;
+
+											if (first > last) {
+												std::swap(first, last);
+											}
+
+											enter = std::max(enter, first);
+											exit = std::min(exit, last);
+
+											return enter < exit;
+											};
+
+										return clipAxis(
+											from.x, delta.x,
+											obstacle.position.x - offset.x - bounds.size.x,
+											obstacle.position.x + obstacle.size.x - offset.x
+										)
+											&& clipAxis(
+												from.y, delta.y,
+												obstacle.position.y - offset.y - bounds.size.y,
+												obstacle.position.y + obstacle.size.y - offset.y
+											);
+										};
+
+									if (intersectsPath(playerBounds)) {
+										return false;
+									}
+
+									for (int k = 0; k < numberOfEnemies; ++k) {
+
+										if (k != j && intersectsPath(enemies[k]->getGlobalBounds())) {
+											return false;
+										}
+									}
+
+									return true;
+									};
+
+
+								// Check whether the enemy fits at the specified position.
+								auto isFreePosition = [&](sf::Vector2f position) {
+
+									sf::FloatRect targetBounds = bounds;
+
+									targetBounds.position += position - oldPosition;
+
+									// Check map boundaries.
+									if (
+										targetBounds.position.x < 0.f ||
+										targetBounds.position.y < 0.f ||
+										targetBounds.position.x + targetBounds.size.x > 2880.f ||
+										targetBounds.position.y + targetBounds.size.y > 1920.f
+										) {
+
+										return false;
+									}
+
+									// Check collision with the player.
+									if (targetBounds.findIntersection(playerBounds)) {
+
+										return false;
+									}
+
+									// Check collision with other enemies.
+									for (int k = 0; k < numberOfEnemies; ++k) {
+
+										if (k == j) {
+											continue;
+										}
+
+										if (targetBounds.findIntersection(
+											enemies[k]->getGlobalBounds()
+										)) {
+
+											return false;
+										}
+									}
+
+									return true;
+									};
+
+
+								// Store available attack positions.
+								std::vector<sf::Vector2f> attackPositions;
+
+								float attackDistanceX =
+									(bounds.size.x + playerBounds.size.x) / 2.f + 5.f;
+
+								float attackDistanceY =
+									(bounds.size.y + playerBounds.size.y) / 2.f + 5.f;
+
+
+								// Add a position only if it is free and not reserved.
+								auto addAttackPosition = [&](sf::Vector2f position) {
+
+									if (!isFreePosition(position)) {
+										return;
+									}
+
+									sf::FloatRect targetBounds = bounds;
+
+									targetBounds.position += position - oldPosition;
+
+									for (const auto& reserved : reservedAttackPositions) {
+
+										if (targetBounds.findIntersection(reserved)) {
+											return;
+										}
+									}
+
+									attackPositions.push_back(position);
+									};
+
+
+								// Reserve the selected attack destination.
+								auto reservePosition = [&](sf::Vector2f position) {
+
+									sf::FloatRect targetBounds = bounds;
+
+									targetBounds.position += position - oldPosition;
+
+									reservedAttackPositions.push_back(targetBounds);
+									};
+
+
+								// Generate positions along the horizontal edges.
+								int horizontalSteps = std::max(
+									1,
+									static_cast<int>(std::ceil(2.f * attackDistanceX / 16.f))
+								);
+
+								for (int i = 0; i <= horizontalSteps; ++i) {
+
+									float x = -attackDistanceX +
+										2.f * attackDistanceX * i / horizontalSteps;
+
+									addAttackPosition({
+										aimCenter.x + x,
+										aimCenter.y - attackDistanceY
+										});
+
+									addAttackPosition({
+										aimCenter.x + x,
+										aimCenter.y + attackDistanceY
+										});
+								}
+
+
+								// Generate positions along the vertical edges.
+								int verticalSteps = std::max(
+									1,
+									static_cast<int>(std::ceil(2.f * attackDistanceY / 16.f))
+								);
+
+								for (int i = 1; i < verticalSteps; ++i) {
+
+									float y = -attackDistanceY +
+										2.f * attackDistanceY * i / verticalSteps;
+
+									addAttackPosition({
+										aimCenter.x - attackDistanceX,
+										aimCenter.y + y
+										});
+
+									addAttackPosition({
+										aimCenter.x + attackDistanceX,
+										aimCenter.y + y
+										});
+								}
+
+
+								// Sort available positions from nearest to farthest.
+								std::ranges::sort(attackPositions, [&](sf::Vector2f a, sf::Vector2f b) {
+
+									return distanceToPlayer(oldPosition, a) <
+										distanceToPlayer(oldPosition, b);
+									});
+
+
+								// No available attack position.
+								if (attackPositions.empty()) {
+
+									enemy->setAvoidingObstacle(false);
+								}
+
+
+								// The nearest attack position is directly reachable.
+								else if (pathClear(oldPosition, attackPositions.front())) {
+
+									enemy->setAvoidingObstacle(false);
+
+									if (moveTowards(attackPositions.front())) {
+
+										reservePosition(attackPositions.front());
+									}
+								}
+
+
+								// Find a route to an available attack position.
+								else {
+
+									enemy->setAvoidingObstacle(false);
+
+									std::vector<sf::Vector2f> points;
+
+									// Starting position.
+									points.push_back(oldPosition);
+
+									// All available attack destinations.
+									for (sf::Vector2f position : attackPositions) {
+
+										points.push_back(position);
+									}
+
+									int goalCount = static_cast<int>(attackPositions.size());
+
+									sf::Vector2f offset = bounds.position - oldPosition;
+
+									const float margin = 2.f;
+
+
+									// Generate waypoints around other enemies.
+									for (int k = 0; k < numberOfEnemies; ++k) {
+
+										if (k == j) {
+											continue;
+										}
+
+										sf::FloatRect obstacle = enemies[k]->getGlobalBounds();
+
+										float left =
+											obstacle.position.x - offset.x - bounds.size.x - margin;
+
+										float right =
+											obstacle.position.x + obstacle.size.x - offset.x + margin;
+
+										float top =
+											obstacle.position.y - offset.y - bounds.size.y - margin;
+
+										float bottom =
+											obstacle.position.y + obstacle.size.y - offset.y + margin;
+
+										for (sf::Vector2f point : {
+											sf::Vector2f{ left, top },
+												sf::Vector2f{ right, top },
+												sf::Vector2f{ left, bottom },
+												sf::Vector2f{ right, bottom }
+										}) {
+
+											if (isFreePosition(point)) {
+
+												points.push_back(point);
+											}
+										}
+									}
+
+
+									// Dijkstra: find the shortest route to any attack destination.
+									int pointCount = static_cast<int>(points.size());
+
+									const float infinity = std::numeric_limits<float>::max();
+
+									std::vector<float> distances(pointCount, infinity);
+									std::vector<bool> visited(pointCount, false);
+									std::vector<int> firstWaypoint(pointCount, -1);
+
+									distances[0] = 0.f;
+
+									int bestWaypoint = -1;
+									int bestGoal = -1;
+
+									for (int iteration = 0; iteration < pointCount; ++iteration) {
+
+										int current = -1;
+
+										for (int p = 0; p < pointCount; ++p) {
+
+											if (!visited[p] && distances[p] < infinity) {
+
+												if (current == -1 || distances[p] < distances[current]) {
+
+													current = p;
+												}
+											}
+										}
+
+										if (current == -1) {
+											break;
+										}
+
+										visited[current] = true;
+
+
+										// The first reached attack destination has the shortest route.
+										if (current >= 1 && current <= goalCount) {
+
+											bestWaypoint = firstWaypoint[current];
+											bestGoal = current;
+
+											break;
+										}
+
+
+										for (int next = 1; next < pointCount; ++next) {
+
+											if (visited[next]) {
+												continue;
+											}
+
+											if (!pathClear(points[current], points[next])) {
+												continue;
+											}
+
+											float newDistance =
+												distances[current] +
+												distanceToPlayer(points[current], points[next]);
+
+											if (newDistance < distances[next]) {
+
+												distances[next] = newDistance;
+
+												firstWaypoint[next] =
+													current == 0 ? next : firstWaypoint[current];
+											}
+										}
+									}
+
+
+									// Move towards the selected attack destination.
+									if (bestWaypoint != -1 && bestGoal != -1) {
+
+										if (moveTowards(points[bestWaypoint])) {
+
+											reservePosition(points[bestGoal]);
+										}
+									}
 								}
 							}
 
+							// Update animation using the final accepted position.
+							enemy->updateMovementAnimation(oldPosition);
 
-							// Also check against enemies from groups
-							// that were processed earlier.
-							for (int j : proccesedEnemies)
-							{
-								if (enemy->getGlobalBounds().findIntersection(enemies[j]->getGlobalBounds()))
-								{
-									collided = true;
-									break;
-								}
-							}
-
-							// Cancel the movement if it created an overlap.
-							if (collided)
-							{
-								enemy->setPosition(oldPosition);
-							}
-							else
-							{
-								proccesedEnemies.push_back(j);
-							}
-
+							// Attack independently of movement and obstacle avoidance.
 							enemy->attack(player);
 							enemy->draw(window);
 						}

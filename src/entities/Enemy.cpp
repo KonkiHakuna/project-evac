@@ -1,15 +1,21 @@
 #include  "Enemy.h"
 #include "Player.h"
-
+#include <random>
 
 Enemy::Enemy(EnemyType type, sf::Vector2f position)
 	: type(type), enemySprite(enemyIdleTexture) {
 
-	// Configure the selected enemy type before placing it in the world.
 	initialize(type);
 
 	enemy.setPosition(position);
 	enemySprite.setPosition(position);
+
+	// Randomize the preferred avoidance direction.
+	static std::mt19937 rng{ std::random_device{}() };
+
+	std::uniform_int_distribution<int> distribution(0, 1);
+
+	avoidanceDirection = distribution(rng) == 0 ? -1 : 1;
 }
 
 
@@ -91,42 +97,27 @@ void Enemy::initialize(EnemyType type) {
 	enemySprite.setScale({ size, size });
 }
 
+void Enemy::updateMovementAnimation(sf::Vector2f oldPosition) {
 
-void Enemy::movement(sf::Vector2f playerPosition) {
+	sf::Vector2f currentPosition = enemy.getPosition();
 
-	// Assume the enemy is idle until movement is required.
-	isMoving = false;
+	// Determine whether the enemy actually moved.
+	isMoving = (
+		currentPosition.x != oldPosition.x ||
+		currentPosition.y != oldPosition.y
+		);
 
-
-	// Move independently on each axis toward the player.
-	if (playerPosition.x > enemy.getPosition().x) {
-		enemy.move({ static_cast<float>(speed), 0 });
-		isMoving = true;
+	// Update the facing direction based on actual movement.
+	if (currentPosition.x > oldPosition.x) {
 		FacingRight = true;
 	}
 
-	if (playerPosition.x < enemy.getPosition().x) {
-		enemy.move({ static_cast<float>(-speed), 0 });
-		isMoving = true;
+	else if (currentPosition.x < oldPosition.x) {
 		FacingRight = false;
 	}
 
-	if (playerPosition.y > enemy.getPosition().y) {
-		enemy.move({ 0, static_cast<float>(speed) });
-		isMoving = true;
-	}
+	enemySprite.setPosition(currentPosition);
 
-	if (playerPosition.y < enemy.getPosition().y) {
-		enemy.move({ 0, static_cast<float>(-speed) });
-		isMoving = true;
-	}
-
-
-	// Keep the visible sprite synchronized with the logical collision shape.
-	enemySprite.setPosition(enemy.getPosition());
-
-
-	// Mirror the sprite horizontally instead of using separate left-facing textures.
 	if (FacingRight) {
 		enemySprite.setScale({ size, size });
 	}
@@ -135,10 +126,13 @@ void Enemy::movement(sf::Vector2f playerPosition) {
 		enemySprite.setScale({ -size, size });
 	}
 
-
 	updateAnimation();
 }
 
+
+int Enemy::getSpeed() const {
+	return speed;
+}
 
 void Enemy::updateAnimation() {
 
@@ -399,6 +393,7 @@ std::vector<std::unique_ptr<Enemy>> Enemy::createEnemies(int level) {
 }
 
 
+
 sf::FloatRect Enemy::getGlobalBounds() const {
 
 	// Collision calculations use the logical circle bounds,
@@ -412,12 +407,30 @@ EnemyType Enemy::getType() const {
 }
 
 
+bool Enemy::isInAttackRange(const Player& player) const {
+
+	// Expand the enemy's attack area without changing its physical hitbox.
+	sf::FloatRect attackBounds = enemy.getGlobalBounds();
+
+	const float attackRange = 10.f;
+
+	attackBounds.position.x -= attackRange;
+	attackBounds.position.y -= attackRange;
+	attackBounds.size.x += 2.f * attackRange;
+	attackBounds.size.y += 2.f * attackRange;
+
+	return attackBounds.findIntersection(
+		player.getGlobalBounds()
+	).has_value();
+}
+
+
 void Enemy::attack(Player& player) {
 
-	// Damage is applied only while the enemy overlaps the player
+	// Damage is applied when the player enters the enemy's attack range
 	// and at least one second has passed since the previous attack.
 	if (
-		enemy.getGlobalBounds().findIntersection(player.getGlobalBounds())
+		isInAttackRange(player)
 		&& attackCooldown.getElapsedTime().asSeconds() >= 1
 		) {
 
@@ -443,8 +456,37 @@ void Enemy::attack(Player& player) {
 			);
 		}
 
-
 		// Start the one-second cooldown after a successful attack.
 		attackCooldown.restart();
 	}
+}
+
+
+int Enemy::getAvoidanceDirection() const {
+	return avoidanceDirection;
+}
+
+
+void Enemy::reverseAvoidanceDirection() {
+	avoidanceDirection *= -1;
+}
+
+
+bool Enemy::isAvoidingObstacle() const {
+	return avoidingObstacle;
+}
+
+
+void Enemy::setAvoidingObstacle(bool value) {
+	avoidingObstacle = value;
+}
+
+
+void Enemy::setAvoidanceTarget(sf::Vector2f position) {
+	avoidanceTarget = position;
+}
+
+
+sf::Vector2f Enemy::getAvoidanceTarget() const {
+	return avoidanceTarget;
 }
