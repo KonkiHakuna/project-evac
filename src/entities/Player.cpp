@@ -361,6 +361,13 @@ sf::Vector2f Player::getPosition() const {
 	return player.getPosition();
 }
 
+void Player::setPosition(sf::Vector2f position) {
+	player.setPosition(position);
+}
+
+sf::FloatRect Player::getGlobalBounds() const {
+	return player.getGlobalBounds();
+}
 
 void Player::resetPosition(sf::RenderWindow& window) {
 

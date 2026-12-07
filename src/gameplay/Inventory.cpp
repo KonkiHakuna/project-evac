@@ -165,11 +165,6 @@ std::vector<Item*> Inventory::getItems() {
 }
 
 
-sf::FloatRect Player::getGlobalBounds() const {
-	return player.getGlobalBounds();
-}
-
-
 void Inventory::clearItems() {
 
 	// Clearing the unique_ptr vector automatically destroys all stored items.

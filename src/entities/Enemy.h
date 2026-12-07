@@ -1,3 +1,4 @@
+
 #pragma once
 
 #include <SFML/Graphics.hpp>
@@ -25,8 +26,11 @@ public:
 	// Configures stats, textures and size for the selected enemy type.
 	void initialize(EnemyType type);
 
-	// Moves the enemy toward the player's current position.
-	void movement(sf::Vector2f playerPosition);
+	// Updates animation based on the actual movement.
+	void updateMovementAnimation(sf::Vector2f oldPosition);
+
+	// Returns the movement speed of the enemy.
+	int getSpeed() const;
 
 	int getHealth() const;
 
@@ -43,6 +47,7 @@ public:
 
 	// Attempts to damage the player when they are in contact.
 	void attack(Player& player);
+	bool isInAttackRange(const Player& player) const;
 
 	// Creates all enemies required for the given level.
 	// unique_ptr gives the vector ownership of each created Enemy.
@@ -50,6 +55,19 @@ public:
 
 	sf::FloatRect getGlobalBounds() const;
 	EnemyType getType() const;
+
+	// Returns the preferred direction for obstacle avoidance.
+	int getAvoidanceDirection() const;
+
+	// Changes the preferred direction for obstacle avoidance.
+	void reverseAvoidanceDirection();
+
+	bool isAvoidingObstacle() const;
+	void setAvoidingObstacle(bool value);
+
+	// Stores and returns the temporary avoidance target.
+	void setAvoidanceTarget(sf::Vector2f position);
+	sf::Vector2f getAvoidanceTarget() const;
 
 private:
 	// Updates either the idle or running sprite-sheet animation.
@@ -84,4 +102,17 @@ private:
 
 	// Different enemy types use different visual scales.
 	float size = 2.5f;
+
+	// Preferred direction when moving around obstacles.
+	// 1 = clockwise, -1 = counterclockwise.
+	int avoidanceDirection = 1;
+
+	// Tracks whether the enemy is currently moving around an obstacle.
+	bool avoidingObstacle = false;
+
+	// Temporary destination used to move around an obstacle.
+	sf::Vector2f avoidanceTarget{ 0.f, 0.f };
+
+	sf::Clock facingClock;
+	bool changingFacing = false;
 };
